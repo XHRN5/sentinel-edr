@@ -12,3 +12,7 @@ struct ProcessInfo
 };
 
 std::vector<ProcessInfo> ListProcesses();
+
+std::wstring GetProcessPath(DWORD pid);
+
+ULONGLONG GetProcessCreationTime(DWORD pid);

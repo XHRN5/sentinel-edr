@@ -31,3 +31,50 @@ std::vector<ProcessInfo> ListProcesses()
     CloseHandle(snap);
     return result;
 }
+
+std::wstring GetProcessPath(DWORD pid)
+{
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (process == NULL)
+    {
+        return L"<unavailable>";
+    }
+
+    wchar_t path[MAX_PATH];
+    DWORD size = MAX_PATH;
+    std::wstring result = L"<unknown>";
+
+    if (QueryFullProcessImageNameW(process, 0, path, &size))
+    {
+        result = path;
+    }
+
+    CloseHandle(process);
+    return result;
+}
+
+ULONGLONG GetProcessCreationTime(DWORD pid)
+{
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (process == NULL)
+    {
+        return 0;
+    }
+
+    FILETIME creation{};
+    FILETIME exitTime{};
+    FILETIME kernelTime{};
+    FILETIME userTime{};
+    ULONGLONG result = 0;
+
+    if (GetProcessTimes(process, &creation, &exitTime, &kernelTime, &userTime))
+    {
+        ULARGE_INTEGER value{};
+        value.LowPart = creation.dwLowDateTime;
+        value.HighPart = creation.dwHighDateTime;
+        result = value.QuadPart;
+    }
+
+    CloseHandle(process);
+    return result;
+}
