@@ -8,4 +8,4 @@ if(MSVC)
   add_compile_options(/W4 /utf-8)
 endif()
 
-add_executable(edr_agent src/main.cpp src/process.cpp)
+add_executable(edr_agent src/main.cpp src/process.cpp src/monitor.cpp)
