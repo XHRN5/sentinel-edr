@@ -1,12 +1,13 @@
 #include "process.hpp"
+#include "handle.hpp"
 #include <tlhelp32.h>
 
 std::vector<ProcessInfo> ListProcesses()
 {
     std::vector<ProcessInfo> result;
 
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap == INVALID_HANDLE_VALUE)
+    UniqueHandle snap(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
+    if (!snap.IsValid())
     {
         return result;
     }
@@ -14,7 +15,7 @@ std::vector<ProcessInfo> ListProcesses()
     PROCESSENTRY32W entry{};
     entry.dwSize = sizeof(entry);
 
-    if (Process32FirstW(snap, &entry))
+    if (Process32FirstW(snap.Get(), &entry))
     {
         do
         {
@@ -25,38 +26,35 @@ std::vector<ProcessInfo> ListProcesses()
             p.name = entry.szExeFile;
             result.push_back(p);
         }
-        while (Process32NextW(snap, &entry));
+        while (Process32NextW(snap.Get(), &entry));
     }
 
-    CloseHandle(snap);
     return result;
 }
 
 std::wstring GetProcessPath(DWORD pid)
 {
-    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (process == NULL)
+    UniqueHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+    if (!process.IsValid())
     {
         return L"<unavailable>";
     }
 
     wchar_t path[MAX_PATH];
     DWORD size = MAX_PATH;
-    std::wstring result = L"<unknown>";
 
-    if (QueryFullProcessImageNameW(process, 0, path, &size))
+    if (QueryFullProcessImageNameW(process.Get(), 0, path, &size))
     {
-        result = path;
+        return path;
     }
 
-    CloseHandle(process);
-    return result;
+    return L"<unknown>";
 }
 
 ULONGLONG GetProcessCreationTime(DWORD pid)
 {
-    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (process == NULL)
+    UniqueHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+    if (!process.IsValid())
     {
         return 0;
     }
@@ -65,16 +63,15 @@ ULONGLONG GetProcessCreationTime(DWORD pid)
     FILETIME exitTime{};
     FILETIME kernelTime{};
     FILETIME userTime{};
-    ULONGLONG result = 0;
 
-    if (GetProcessTimes(process, &creation, &exitTime, &kernelTime, &userTime))
+    if (!GetProcessTimes(process.Get(), &creation, &exitTime, &kernelTime, &userTime))
     {
-        ULARGE_INTEGER value{};
-        value.LowPart = creation.dwLowDateTime;
-        value.HighPart = creation.dwHighDateTime;
-        result = value.QuadPart;
+        return 0;
     }
 
-    CloseHandle(process);
-    return result;
+    ULARGE_INTEGER value{};
+    value.LowPart = creation.dwLowDateTime;
+    value.HighPart = creation.dwHighDateTime;
+
+    return value.QuadPart;
 }
