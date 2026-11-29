@@ -1,6 +1,16 @@
 #include "process.hpp"
 #include "handle.hpp"
 #include <tlhelp32.h>
+#include <psapi.h>
+
+static ULONGLONG FileTimeToUInt64(const FILETIME& time)
+{
+    ULARGE_INTEGER value{};
+    value.LowPart = time.dwLowDateTime;
+    value.HighPart = time.dwHighDateTime;
+
+    return value.QuadPart;
+}
 
 std::vector<ProcessInfo> ListProcesses()
 {
@@ -69,9 +79,72 @@ ULONGLONG GetProcessCreationTime(DWORD pid)
         return 0;
     }
 
-    ULARGE_INTEGER value{};
-    value.LowPart = creation.dwLowDateTime;
-    value.HighPart = creation.dwHighDateTime;
+    return FileTimeToUInt64(creation);
+}
 
-    return value.QuadPart;
+ULONGLONG GetProcessCpuTime(DWORD pid)
+{
+    UniqueHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+    if (!process.IsValid())
+    {
+        return 0;
+    }
+
+    FILETIME creation{};
+    FILETIME exitTime{};
+    FILETIME kernelTime{};
+    FILETIME userTime{};
+
+    if (!GetProcessTimes(process.Get(), &creation, &exitTime, &kernelTime, &userTime))
+    {
+        return 0;
+    }
+
+    return FileTimeToUInt64(kernelTime) + FileTimeToUInt64(userTime);
+}
+
+MemoryInfo GetProcessMemory(DWORD pid)
+{
+    MemoryInfo result{};
+
+    UniqueHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, pid));
+    if (!process.IsValid())
+    {
+        return result;
+    }
+
+    PROCESS_MEMORY_COUNTERS_EX counters{};
+    counters.cb = sizeof(counters);
+
+    if (!GetProcessMemoryInfo(process.Get(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters)))
+    {
+        return result;
+    }
+
+    result.workingSet = counters.WorkingSetSize;
+    result.privateBytes = counters.PrivateUsage;
+
+    return result;
+}
+
+IoInfo GetProcessIo(DWORD pid)
+{
+    IoInfo result{};
+
+    UniqueHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+    if (!process.IsValid())
+    {
+        return result;
+    }
+
+    IO_COUNTERS counters{};
+    if (!GetProcessIoCounters(process.Get(), &counters))
+    {
+        return result;
+    }
+
+    result.readBytes = counters.ReadTransferCount;
+    result.writeBytes = counters.WriteTransferCount;
+
+    return result;
 }
