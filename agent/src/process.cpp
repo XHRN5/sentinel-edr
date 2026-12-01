@@ -82,12 +82,22 @@ ULONGLONG GetProcessCreationTime(DWORD pid)
     return FileTimeToUInt64(creation);
 }
 
-ULONGLONG GetProcessCpuTime(DWORD pid)
+ProcessStats GetProcessStats(DWORD pid)
 {
-    UniqueHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+    ProcessStats stats{};
+
+    HANDLE raw = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, pid);
+    bool canReadMemory = (raw != NULL);
+
+    if (!canReadMemory)
+    {
+        raw = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    }
+
+    UniqueHandle process(raw);
     if (!process.IsValid())
     {
-        return 0;
+        return stats;
     }
 
     FILETIME creation{};
@@ -97,54 +107,34 @@ ULONGLONG GetProcessCpuTime(DWORD pid)
 
     if (!GetProcessTimes(process.Get(), &creation, &exitTime, &kernelTime, &userTime))
     {
-        return 0;
+        return stats;
     }
 
-    return FileTimeToUInt64(kernelTime) + FileTimeToUInt64(userTime);
-}
+    stats.creationTime = FileTimeToUInt64(creation);
+    stats.cpuTime = FileTimeToUInt64(kernelTime) + FileTimeToUInt64(userTime);
 
-MemoryInfo GetProcessMemory(DWORD pid)
-{
-    MemoryInfo result{};
-
-    UniqueHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, pid));
-    if (!process.IsValid())
+    IO_COUNTERS io{};
+    if (!GetProcessIoCounters(process.Get(), &io))
     {
-        return result;
+        return stats;
     }
 
-    PROCESS_MEMORY_COUNTERS_EX counters{};
-    counters.cb = sizeof(counters);
+    stats.io.readBytes = io.ReadTransferCount;
+    stats.io.writeBytes = io.WriteTransferCount;
 
-    if (!GetProcessMemoryInfo(process.Get(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters)))
+    if (canReadMemory)
     {
-        return result;
+        PROCESS_MEMORY_COUNTERS_EX counters{};
+        counters.cb = sizeof(counters);
+
+        if (GetProcessMemoryInfo(process.Get(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters)))
+        {
+            stats.hasMemory = true;
+            stats.memory.workingSet = counters.WorkingSetSize;
+            stats.memory.privateBytes = counters.PrivateUsage;
+        }
     }
 
-    result.workingSet = counters.WorkingSetSize;
-    result.privateBytes = counters.PrivateUsage;
-
-    return result;
-}
-
-IoInfo GetProcessIo(DWORD pid)
-{
-    IoInfo result{};
-
-    UniqueHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
-    if (!process.IsValid())
-    {
-        return result;
-    }
-
-    IO_COUNTERS counters{};
-    if (!GetProcessIoCounters(process.Get(), &counters))
-    {
-        return result;
-    }
-
-    result.readBytes = counters.ReadTransferCount;
-    result.writeBytes = counters.WriteTransferCount;
-
-    return result;
+    stats.valid = true;
+    return stats;
 }

@@ -34,95 +34,93 @@ static std::wstring GetParentName(const std::map<DWORD, ProcessInfo>& snapshot, 
     return snapshot.at(parentPid).name;
 }
 
+static std::map<DWORD, ProcessStats> CollectStats(const std::map<DWORD, ProcessInfo>& snapshot)
+{
+    std::map<DWORD, ProcessStats> stats;
+
+    for (const auto& entry : snapshot)
+    {
+        ProcessStats s = GetProcessStats(entry.first);
+        if (s.valid)
+        {
+            stats[entry.first] = s;
+        }
+    }
+
+    return stats;
+}
+
 static void PrintHighCpu(const std::map<DWORD, ProcessInfo>& current,
-    std::map<DWORD, ULONGLONG>& previousCpu,
+    const std::map<DWORD, ProcessStats>& currentStats,
+    const std::map<DWORD, ProcessStats>& previousStats,
     ULONGLONG elapsedMs,
     DWORD cpuCount)
 {
-    std::map<DWORD, ULONGLONG> currentCpu;
-
-    for (const auto& entry : current)
+    for (const auto& entry : currentStats)
     {
-        ULONGLONG cpuTime = GetProcessCpuTime(entry.first);
-        if (cpuTime == 0)
+        if (previousStats.count(entry.first) == 0)
         {
             continue;
         }
 
-        currentCpu[entry.first] = cpuTime;
+        const ProcessStats& after = entry.second;
+        const ProcessStats& before = previousStats.at(entry.first);
 
-        if (previousCpu.count(entry.first) == 0)
+        // Same PID but different creation time = a different process (PID reused)
+        if (after.creationTime != before.creationTime)
         {
             continue;
         }
 
-        // CPU time never decreases; if it did, the PID was reused (avoid underflow)
-        ULONGLONG before = previousCpu.at(entry.first);
-        if (cpuTime < before)
-        {
-            continue;
-        }
-
-        double cpuMs = (cpuTime - before) / 10000.0;
+        double cpuMs = (after.cpuTime - before.cpuTime) / 10000.0;
         double percent = cpuMs / elapsedMs / cpuCount * 100.0;
 
         if (percent >= 3.0)
         {
             PrintTime();
 
-            std::wcout << L"[CPU] " << entry.second.name
+            std::wcout << L"[CPU] " << current.at(entry.first).name
                 << L" (PID " << entry.first << L")  "
                 << percent << L"%\n";
         }
     }
-
-    previousCpu = currentCpu;
 }
 
 static void PrintHighIo(const std::map<DWORD, ProcessInfo>& current,
-    std::map<DWORD, IoInfo>& previousIo,
+    const std::map<DWORD, ProcessStats>& currentStats,
+    const std::map<DWORD, ProcessStats>& previousStats,
     ULONGLONG elapsedMs)
 {
-    std::map<DWORD, IoInfo> currentIo;
-
-    for (const auto& entry : current)
+    for (const auto& entry : currentStats)
     {
-        IoInfo io = GetProcessIo(entry.first);
-        if (io.readBytes == 0 && io.writeBytes == 0)
+        if (previousStats.count(entry.first) == 0)
         {
             continue;
         }
 
-        currentIo[entry.first] = io;
+        const ProcessStats& after = entry.second;
+        const ProcessStats& before = previousStats.at(entry.first);
 
-        if (previousIo.count(entry.first) == 0)
-        {
-            continue;
-        }
-
-        // I/O counters never decrease; if they did, the PID was reused (avoid underflow)
-        IoInfo before = previousIo.at(entry.first);
-        if (io.readBytes < before.readBytes || io.writeBytes < before.writeBytes)
+        // Same PID but different creation time = a different process (PID reused)
+        if (after.creationTime != before.creationTime)
         {
             continue;
         }
 
         double seconds = elapsedMs / 1000.0;
-        double readKbPerSec = (io.readBytes - before.readBytes) / 1024.0 / seconds;
-        double writeKbPerSec = (io.writeBytes - before.writeBytes) / 1024.0 / seconds;
+        double readKbPerSec = (after.io.readBytes - before.io.readBytes) / 1024.0 / seconds;
+        double writeKbPerSec = (after.io.writeBytes - before.io.writeBytes) / 1024.0 / seconds;
 
         if (readKbPerSec >= 1024.0 || writeKbPerSec >= 1024.0)
         {
             PrintTime();
 
-            std::wcout << L"[I/O] " << entry.second.name
+            std::wcout << L"[I/O] " << current.at(entry.first).name
                 << L" (PID " << entry.first << L")  read "
                 << readKbPerSec << L" KB/s, write "
                 << writeKbPerSec << L" KB/s\n";
         }
     }
-
-    previousIo = currentIo;
 }
 
 void WatchProcesses()
@@ -131,10 +129,8 @@ void WatchProcesses()
     GetSystemInfo(&info);
     DWORD cpuCount = info.dwNumberOfProcessors;
 
-    std::map<DWORD, ULONGLONG> previousCpu;
+    std::map<DWORD, ProcessStats> previousStats;
     ULONGLONG lastTick = GetTickCount64();
-
-    std::map<DWORD, IoInfo> previousIo;
 
     std::map<DWORD, ProcessInfo> previous = TakeSnapshot();
     std::wcout << std::fixed << std::setprecision(1);
@@ -144,6 +140,8 @@ void WatchProcesses()
     {
         Sleep(1000);
         std::map<DWORD, ProcessInfo> current = TakeSnapshot();
+
+        std::map<DWORD, ProcessStats> currentStats = CollectStats(current);
 
         for (const auto& entry : current)
         {
@@ -158,14 +156,16 @@ void WatchProcesses()
 
                 std::wcout << L"           path: " << GetProcessPath(entry.first) << L"\n";
 
-                MemoryInfo memory = GetProcessMemory(entry.first);
-                if (memory.workingSet == 0 && memory.privateBytes == 0)
+                auto stats = currentStats.find(entry.first);
+                if (stats == currentStats.end() || !stats->second.hasMemory)
                 {
                     std::wcout << L"           memory: <unavailable>\n";
                 }
 
                 else
                 {
+                    const MemoryInfo& memory = stats->second.memory;
+
                     std::wcout << L"           memory: "
                         << memory.workingSet / (1024 * 1024) << L" MB working set, "
                         << memory.privateBytes / (1024 * 1024) << L" MB private\n";
@@ -196,12 +196,12 @@ void WatchProcesses()
         }
 
         ULONGLONG now = GetTickCount64();
-        PrintHighCpu(current, previousCpu, now - lastTick, cpuCount);
+        PrintHighCpu(current, currentStats, previousStats, now - lastTick, cpuCount);
 
-        PrintHighIo(current, previousIo, now - lastTick);
+        PrintHighIo(current, currentStats, previousStats, now - lastTick);
 
         lastTick = now;
-
+        previousStats = currentStats;
         previous = current;
     }
 }

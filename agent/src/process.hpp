@@ -23,14 +23,20 @@ struct IoInfo
     ULONGLONG writeBytes;
 };
 
+struct ProcessStats
+{
+    bool valid;
+    bool hasMemory;
+    ULONGLONG creationTime;
+    ULONGLONG cpuTime;
+    MemoryInfo memory;
+    IoInfo io;
+};
+
 std::vector<ProcessInfo> ListProcesses();
 
 std::wstring GetProcessPath(DWORD pid);
 
 ULONGLONG GetProcessCreationTime(DWORD pid);
 
-ULONGLONG GetProcessCpuTime(DWORD pid);
-
-MemoryInfo GetProcessMemory(DWORD pid);
-
-IoInfo GetProcessIo(DWORD pid);
+ProcessStats GetProcessStats(DWORD pid);
